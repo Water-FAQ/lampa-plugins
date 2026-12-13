@@ -202,7 +202,7 @@
     }
   }
 
-  // Shikimori 1.1.5, 2026-12-14. Shared Worker contract for independent clients.
+  // Shikimori 1.1.6, 2026-12-14. Shared Worker contract for independent clients.
   var SHIKIMORI_WORKER = 'https://waterfaq-shikimori.tw1.ru';
   function shikimoriUsesWorker() {
     return Lampa.Storage.get('wf_shikimori_connection', 'worker') !== 'direct';
@@ -830,6 +830,11 @@
     //Build
     this.build = function (result) {
       var _this = this;
+      if (items.length) {
+        var added = this.body(result);
+        if (Lampa.Controller.own(this)) Lampa.Controller.collectionAppend(added);
+        return;
+      }
       if ((!result || !result.length) && object.page === 1) {
         this.empty(true);
         return;
@@ -1300,9 +1305,10 @@
     //Catalog build
     this.body = function (data) {
       var _this = this;
-      data.forEach(function (anime) {
+      return data.map(function (anime) {
         var item = new Card(anime, userLang);
-        item.render(true).on("hover:focus", function () {
+        var card = item.render(true);
+        card.on("hover:focus", function () {
           last = item.render()[0];
           active = items.indexOf(item);
           scroll.update(items[active].render(true), true);
@@ -1323,8 +1329,9 @@
             setShikimoriLoadingStage(text);
           });
         });
-        body.append(item.render(true));
+        body.append(card);
         items.push(item);
+        return card[0];
       });
     };
     this.start = function () {
@@ -1334,6 +1341,7 @@
       this.activity.loader(false);
       clearShikimoriLoadingStage();
       Lampa.Controller.add("content", {
+        link: this,
         toggle: function toggle() {
           Lampa.Controller.collectionSet(scroll.render());
           Lampa.Controller.collectionFocus(last || false, scroll.render());
@@ -1681,7 +1689,7 @@
     window.plugin_shikimori_ready = true;
     var manifest = {
       type: "other",
-      version: "1.1.5",
+      version: "1.1.6",
       name: "Каталог Shikimori",
       description: "Каталог аниме Shikimori by WaterFAQ",
       component: "LMEShikimori"

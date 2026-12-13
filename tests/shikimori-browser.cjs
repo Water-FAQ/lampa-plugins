@@ -21,8 +21,23 @@ const assert = require('node:assert/strict');
         Listener: {follow: (n, fn) => (followers[n] || (followers[n] = [])).push(fn)},
         Component: {add: (name, ctor) => {window.Catalog = ctor;}},
         Activity: {push: params => {window.reopened = params;}, active: () => ({activity: window.catalogActivity})},
-        Reguest: function () {}, Scroll: function () {},
-        Controller: {add: (name, ctrl) => {window.contentController = ctrl;}, toggle: () => contentController.toggle(), collectionSet() {}, collectionFocus() {}},
+        Reguest: function () {},
+        Scroll: function () {
+          const viewport = $('<div class="test-catalog-scroll"></div>');
+          this.append = child => viewport.append(child);
+          this.render = () => viewport;
+          this.minus = () => {};
+          this.update = () => {};
+          window.catalogScroll = this;
+        },
+        Controller: {
+          add: (name, ctrl) => {window.contentController = ctrl;},
+          toggle: () => contentController.toggle(),
+          own: component => contentController.link === component,
+          collectionSet: viewport => {window.navigationNodes = viewport.find('.selector').toArray();},
+          collectionAppend: nodes => navigationNodes.push(...nodes),
+          collectionFocus() {}
+        },
         Empty: function (params) {
           this.emit = () => {};
           this.html = $('<div class="empty"><div class="empty__descr"></div><div class="empty__footer"><button class="selector">Обновить</button></div></div>');
@@ -62,6 +77,45 @@ const assert = require('node:assert/strict');
       saved.wf_shikimori_connection = 'worker';
       return {version: Lampa.Manifest.plugins.version, count: catalog.length, posterWidth: $('#cards img')[0].naturalWidth, rating, studios, genres: genres.length, directBlocked, setting: settings[0].param.default};
     });
+    await page.setViewportSize({width: 393, height: 852});
+    await page.route('https://waterfaq-shikimori.tw1.ru/v1/catalog?*', route => {
+      const pageNumber = Number(new URL(route.request().url()).searchParams.get('page'));
+      const animes = Array.from({length: 12}, (_, index) => {
+        const id = (pageNumber - 1) * 12 + index + 1;
+        return {id, name: `Anime ${id}`, kind: 'tv', status: 'released'};
+      });
+      return route.fulfill({json: {data: {animes}}, headers: {'Access-Control-Allow-Origin': '*'}});
+    });
+    await page.addStyleTag({content: '.test-catalog-scroll {height:400px;overflow:auto} .test-catalog-scroll .LMEShikimori.card {min-height:200px}'});
+    await page.evaluate(async () => {
+      const catalog = new Catalog({page: 1, sort: 'popularity'});
+      document.body.appendChild(catalog.render(true)[0]);
+      window.catalogToggles = 0;
+      await new Promise(resolve => {
+        catalog.activity = window.catalogActivity = {
+          loader() {}, toggle() {window.catalogToggles++; catalog.start(); resolve();}
+        };
+        catalog.create();
+      });
+      window.catalogViewport = catalog.render(true).find('.test-catalog-scroll')[0];
+      window.firstCatalogCard = catalogViewport.querySelector('.LMEShikimori.card');
+      catalogViewport.scrollTop = 300;
+      window.catalogScrollTop = catalogViewport.scrollTop;
+      catalogScroll.onEnd();
+    });
+    await page.waitForFunction(() => catalogViewport.querySelectorAll('.LMEShikimori.card').length === 24);
+    const pagination = await page.evaluate(() => ({
+      before: catalogScrollTop,
+      after: catalogViewport.scrollTop,
+      sameFirstCard: catalogViewport.querySelector('.LMEShikimori.card') === firstCatalogCard,
+      newCardsNavigable: Array.from(catalogViewport.querySelectorAll('.LMEShikimori.card')).slice(12).every(card => navigationNodes.includes(card)),
+      toggles: catalogToggles
+    }));
+    assert.ok(pagination.before > 0);
+    assert.equal(pagination.after, pagination.before);
+    assert.equal(pagination.sameFirstCard, true);
+    assert.equal(pagination.newCardsNavigable, true);
+    assert.equal(pagination.toggles, 1);
     await page.route('https://waterfaq-shikimori.tw1.ru/v1/catalog?*', r => r.abort());
     await page.route('https://waterfaq-shikimori.tw1.ru/health', r => r.fulfill({json: {service: 'waterfaq-shikimori'}, headers: {'Access-Control-Allow-Origin': '*'}}));
     const failure = await page.evaluate(async () => {
