@@ -16,10 +16,15 @@ const assert = require('node:assert/strict');
     await page.evaluate(() => {
       window.appready = true; window.followers = {}; window.settings = []; window.templates = {}; window.saved = {};
       window.Lampa = {
-        Storage: {get: (k, f) => k in saved ? saved[k] : f, set: (k, v) => saved[k] = v},
-        SettingsApi: {addComponent() {}, addParam: p => settings.push(p)}, Manifest: {},
+        Storage: {field: () => 'ru', get: (k, f) => k in saved ? saved[k] : f, set: (k, v) => saved[k] = v},
+        SettingsApi: {addComponent: item => {window.settingsIcon = item.icon;}, addParam: p => settings.push(p)}, Manifest: {},
         Listener: {follow: (n, fn) => (followers[n] || (followers[n] = [])).push(fn)},
-        Component: {add() {}}, Activity: {push() {}},
+        Component: {add: (name, ctor) => {window.Catalog = ctor;}},
+        Activity: {push: params => {window.reopened = params;}, active: () => ({activity: window.catalogActivity})},
+        Reguest: function () {}, Scroll: function () {},
+        Controller: {add: (name, ctrl) => {window.contentController = ctrl;}, toggle: () => contentController.toggle(), collectionSet() {}, collectionFocus() {}},
+        Empty: function () { this.start = function () { this.emit('start'); }; },
+
         Template: {add: (n, v) => templates[n] = v, get: (n, data, raw) => {
           let t = templates[n] || ''; for (const k in data) t = t.split('{' + k + '}').join(data[k]); return raw ? t : $(t);
         }}
@@ -29,7 +34,7 @@ const assert = require('node:assert/strict');
     await page.addScriptTag({content: source});
     const result = await page.evaluate(async () => {
       const catalog = await new Promise((resolve, reject) => testApi.main({page: 1, sort: 'popularity'}, resolve, reject));
-      if (catalog.length !== 36) throw Error('Expected 36 catalog cards');
+      if (catalog.length !== 12) throw Error('Expected 12 catalog cards');
       const card = new testApi.Card(catalog[0], 'ru'); $('#cards').append(card.render());
       await new Promise((resolve, reject) => {
         const img = $('#cards img')[0]; if (img.complete && img.naturalWidth) return resolve();
@@ -50,6 +55,26 @@ const assert = require('node:assert/strict');
       saved.wf_shikimori_connection = 'worker';
       return {version: Lampa.Manifest.plugins.version, count: catalog.length, posterWidth: $('#cards img')[0].naturalWidth, rating, studios, genres: genres.length, directBlocked, setting: settings[0].param.default};
     });
+    await page.route('https://waterfaq-shikimori.waterfaq.workers.dev/v1/catalog?*', r => r.abort());
+    const failure = await page.evaluate(async () => {
+      const row = $('<div class="settings-folder">').css('color', 'white').html(settingsIcon).appendTo('body');
+      const path = row.find('svg path')[0];
+      const idle = getComputedStyle(path).fill;
+      row.addClass('focus');
+      const focused = getComputedStyle(path).fill;
+      const catalog = new Catalog({page: 1, kind: 'tv', sort: 'ranked'});
+      document.body.appendChild(catalog.render(true)[0]);
+      await new Promise(resolve => {
+        catalog.activity = window.catalogActivity = {loader() {}, toggle() {catalog.start(); resolve();}};
+        catalog.create();
+      });
+      catalog.render(true).find('.selector').trigger('hover:enter');
+      return {idle, focused, message: catalog.render(true).find('.LMEShikimori-empty__title').text(), retry: reopened.kind};
+    });
+    assert.equal(failure.idle, 'rgb(255, 255, 255)');
+    assert.equal(failure.focused, 'rgb(16, 16, 16)');
+    assert.equal(failure.message, 'Нет соединения с Shikimori');
+    assert.equal(failure.retry, 'tv');
     assert.deepEqual(errors, []);
     assert.equal(result.directBlocked, true);
     assert.equal(result.setting, 'worker');

@@ -55,5 +55,7 @@ test('settings default to Cloudflare and catalog callbacks preserve errors vs em
   calls[0].success({data: {animes: []}});
   assert.equal(success.length, 0);
   calls[0].success({errors: [{message: 'unavailable'}]});
-  assert.equal(error.errors[0].message, 'unavailable');
+  assert.equal(error, 'invalid');
+  calls[0].error({status: 0}, 'timeout');
+  assert.equal(error, 'timeout');
 });
