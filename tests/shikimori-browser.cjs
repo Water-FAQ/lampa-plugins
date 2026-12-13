@@ -1,0 +1,59 @@
+const {chromium} = require('playwright');
+const fs = require('node:fs');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+(async () => {
+  const browser = await chromium.launch({headless: true});
+  try {
+    const page = await browser.newPage();
+    const errors = [], requests = [];
+    page.on('pageerror', e => errors.push(String(e)));
+    page.on('request', r => requests.push(r.url()));
+    await page.route('http://shiki-test.local/', r => r.fulfill({contentType: 'text/html', body: '<html><body><div class="menu"><div class="menu__list"></div></div><div id="full"><div class="full-start-new__rate-line"></div><div class="full-descr__details"></div></div><div id="cards"></div></body></html>'}));
+    await page.route('https://shikimori.io/**', r => r.abort());
+    await page.goto('http://shiki-test.local/');
+    await page.addScriptTag({path: require.resolve('jquery/dist/jquery.min.js')});
+    await page.evaluate(() => {
+      window.appready = true; window.followers = {}; window.settings = []; window.templates = {}; window.saved = {};
+      window.Lampa = {
+        Storage: {get: (k, f) => k in saved ? saved[k] : f, set: (k, v) => saved[k] = v},
+        SettingsApi: {addComponent() {}, addParam: p => settings.push(p)}, Manifest: {},
+        Listener: {follow: (n, fn) => (followers[n] || (followers[n] = [])).push(fn)},
+        Component: {add() {}}, Activity: {push() {}},
+        Template: {add: (n, v) => templates[n] = v, get: (n, data, raw) => {
+          let t = templates[n] || ''; for (const k in data) t = t.split('{' + k + '}').join(data[k]); return raw ? t : $(t);
+        }}
+      };
+    });
+    const source = fs.readFileSync(path.join(__dirname, '../shikimori.js'), 'utf8').replace('  if (!window.plugin_shikimori_ready) startPlugin();', '  window.testApi = {main: main, request: shikimoriAjax, Card: Card};\n  if (!window.plugin_shikimori_ready) startPlugin();');
+    await page.addScriptTag({content: source});
+    const result = await page.evaluate(async () => {
+      const catalog = await new Promise((resolve, reject) => testApi.main({page: 1, sort: 'popularity'}, resolve, reject));
+      if (catalog.length !== 36) throw Error('Expected 36 catalog cards');
+      const card = new testApi.Card(catalog[0], 'ru'); $('#cards').append(card.render());
+      await new Promise((resolve, reject) => {
+        const img = $('#cards img')[0]; if (img.complete && img.naturalWidth) return resolve();
+        img.onload = resolve; img.onerror = () => reject(Error('Poster did not load'));
+      });
+      // movie skips the long series traversal; rating/studio REST enrichment is identical.
+      followers.full[0]({type: 'complite', object: {id: 999999, method: 'movie', movie: {shikimori_id: catalog[0].id}, activity: {render: () => $('#full')}}});
+      for (let i = 0; i < 150; i++) {
+        if ($('.shikimori-studios').length && Number($('.rate--shikimori>div').first().text())) break;
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      const rating = $('.rate--shikimori>div').first().text(), studios = $('.shikimori-studios .full-descr__info-body').text();
+      if (!Number(rating) || !studios) throw Error('Missing full-card rating/studios');
+      const genres = await testApi.request({url: '/genres'});
+      saved.wf_shikimori_connection = 'direct';
+      let directBlocked = false;
+      try { await testApi.request({url: '/animes/1', timeout: 1500}); } catch { directBlocked = true; }
+      saved.wf_shikimori_connection = 'worker';
+      return {version: Lampa.Manifest.plugins.version, count: catalog.length, posterWidth: $('#cards img')[0].naturalWidth, rating, studios, genres: genres.length, directBlocked, setting: settings[0].param.default};
+    });
+    assert.deepEqual(errors, []);
+    assert.equal(result.directBlocked, true);
+    assert.equal(result.setting, 'worker');
+    assert.ok(result.posterWidth > 0);
+    console.log(JSON.stringify({result, pageErrors: errors, workerRequests: requests.filter(u => u.includes('workers.dev')).length}));
+  } finally { await browser.close(); }
+})().catch(error => {console.error(error); process.exitCode = 1;});

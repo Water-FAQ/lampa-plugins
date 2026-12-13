@@ -202,6 +202,34 @@
     }
   }
 
+  // Shikimori 1.1.0, 2026-12-14. Shared Worker contract for independent clients.
+  var SHIKIMORI_WORKER = 'https://waterfaq-shikimori.waterfaq.workers.dev';
+  function shikimoriUsesWorker() {
+    return Lampa.Storage.get('wf_shikimori_connection', 'worker') !== 'direct';
+  }
+  function shikimoriUrl(path) {
+    return (shikimoriUsesWorker() ? SHIKIMORI_WORKER + '/v1' : 'https://shikimori.io/api') + path;
+  }
+  function shikimoriAjax(options) {
+    options.url = shikimoriUrl(options.url);
+    if (shikimoriUsesWorker()) options.timeout = 15000;
+    if (!options.timeout) options.timeout = 15000;
+    return $.ajax(options);
+  }
+  function shikimoriPoster(url) {
+    if (!url) return '';
+    if (!shikimoriUsesWorker()) return url;
+    return SHIKIMORI_WORKER + '/v1/poster?url=' + encodeURIComponent(url);
+  }
+  function shikimoriSettings() {
+    if (!Lampa.SettingsApi) return;
+    Lampa.SettingsApi.addComponent({component: 'wf_shikimori', name: 'Shikimori', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5 5 13 0 18-5-5-5-13 0-18Z"/></svg>'});
+    Lampa.SettingsApi.addParam({component: 'wf_shikimori',
+      param: {name: 'wf_shikimori_connection', type: 'select', values: {worker: 'Через Cloudflare', direct: 'Напрямую'}, default: 'worker'},
+      field: {name: 'Подключение к Shikimori', description: 'Каталог, оценки, студии и постеры. После смены откройте каталог или карточку заново.'}
+    });
+  }
+
   var SHIKIMORI_MAPPING_CACHE_KEY = 'shikimori_tmdb_mapping_cache_v1';
   var SHIKIMORI_FULL_CACHE_KEY = 'shikimori_full_data_cache_v1';
   var SHIKIMORI_STUDIOS_CACHE_KEY = 'shikimori_series_studios_v1';
@@ -306,13 +334,18 @@
 
       // Закрываем параметры и продолжаем запрос
       query += ") {\n                    id\n                    name\n                    russian\n                    licenseNameRu\n                    english\n                    japanese\n                    kind\n                    score\n                    status\n                    season\n                    airedOn { year }\n                    poster {\n                        originalUrl\n                    }\n                }\n            }\n        ";
+      var viaWorker = shikimoriUsesWorker();
+      var catalogParams = {page: params.page || 1, limit: 36, order: params.sort || 'popularity'};
+      if (params.kind) catalogParams.kind = params.kind;
+      if (params.status) catalogParams.status = params.status;
+      if (params.genre) catalogParams.genre = params.genre;
+      if (params.seasons) catalogParams.season = params.seasons;
       $.ajax({
-        url: 'https://shikimori.io/api/graphql',
-        method: 'POST',
-        contentType: 'application/json',
-        data: JSON.stringify({
-          query: query
-        }),
+        url: viaWorker ? SHIKIMORI_WORKER + '/v1/catalog' : 'https://shikimori.io/api/graphql',
+        method: viaWorker ? 'GET' : 'POST',
+        timeout: 15000,
+        contentType: viaWorker ? undefined : 'application/json',
+        data: viaWorker ? catalogParams : JSON.stringify({query: query}),
         success: function success(response) {
           if (response && response.data && Array.isArray(response.data.animes)) {
             oncomplite(response.data.animes);
@@ -603,7 +636,7 @@
       return 'Дата неизвестна';
     }
     var item = Lampa.Template.get("LMEShikimori-Card", {
-      img: data.poster && data.poster.originalUrl ? data.poster.originalUrl : '',
+      img: shikimoriPoster(data.poster && data.poster.originalUrl),
       type: translateKind(data.kind),
       status: translateStatus(data.status),
       status_class: data.status || 'unknown',
@@ -738,7 +771,7 @@
       if (headerReady) return;
       headerReady = true;
       var settings = {
-        "url": "https://shikimori.io/api/genres",
+        "url": "/genres",
         "method": "GET",
         "timeout": 7000
       };
@@ -748,7 +781,7 @@
           items: []
         }
       };
-      $.ajax(settings).done(function (response) {
+      shikimoriAjax(settings).done(function (response) {
         var filteredResponse = response.filter(function (item) {
           return item.entry_type === "Anime";
         });
@@ -1397,7 +1430,7 @@
       }
       function later() { setTimeout(next, 450); }
       function related(current) {
-        $.ajax({url: 'https://shikimori.io/api/animes/' + current + '/related', method: 'GET', timeout: 7000}).done(function (links) {
+        shikimoriAjax({url: '/animes/' + current + '/related', method: 'GET', timeout: 7000}).done(function (links) {
           if (!Array.isArray(links)) { failed = true; later(); return; }
           links.forEach(function (link) {
             var anime = link.anime;
@@ -1413,7 +1446,7 @@
         seen[current] = true;
         count++;
         if (String(current) === key && response.studios) { related(current); return; }
-        $.ajax({url: 'https://shikimori.io/api/animes/' + current, method: 'GET', timeout: 7000}).done(function (data) {
+        shikimoriAjax({url: '/animes/' + current, method: 'GET', timeout: 7000}).done(function (data) {
           addStudios(data);
           publish();
           setTimeout(function () { related(current); }, 450);
@@ -1450,8 +1483,8 @@
       setPersistentEntry(SHIKIMORI_FULL_CACHE_KEY, cacheKey, stored);
     }
     function loadAnime(e, id, cacheKey) {
-      $.ajax({
-        url: "https://shikimori.io/api/animes/".concat(id),
+      shikimoriAjax({
+        url: "/animes/".concat(id),
         method: 'GET',
         timeout: 7000
       }).done(function (response) {
@@ -1476,8 +1509,8 @@
         if (index >= queries.length) {
           return;
         }
-        $.ajax({
-          url: 'https://shikimori.io/api/animes?limit=10&search=' + encodeURIComponent(queries[index]),
+        shikimoriAjax({
+          url: '/animes?limit=10&search=' + encodeURIComponent(queries[index]),
           method: 'GET',
           timeout: 5000
         }).done(function (items) {
@@ -1554,12 +1587,13 @@
     window.plugin_shikimori_ready = true;
     var manifest = {
       type: "other",
-      version: "1.0.0",
+      version: "1.1.0",
       name: "Каталог Shikimori",
       description: "Каталог аниме Shikimori by WaterFAQ",
       component: "LMEShikimori"
     };
     Lampa.Manifest.plugins = manifest;
+    shikimoriSettings();
     //Set Style and Template
     Lampa.Template.add('LMEShikimoriStyle', "<style>\n            .LMEShikimori-catalog--list .LMEShikimori.card{box-sizing:border-box;z-index:1}.LMEShikimori-catalog--list .LMEShikimori.card.focus,.LMEShikimori-catalog--list .LMEShikimori.card.hover{z-index:10}.LMEShikimori-catalog--list .LMEShikimori.card__title{display:-webkit-box;height:3.6em;min-height:3.6em;max-height:3.6em;line-height:1.2;-webkit-box-orient:vertical;-webkit-line-clamp:3;line-clamp:3;overflow:hidden;text-overflow:ellipsis}.LMEShikimori-catalog--list .LMEShikimori.card__age{height:1.08em;visibility:hidden}.LMEShikimori-head.torrent-filter{margin-left:1.5em;display:flex;flex-wrap:wrap;align-items:center}.LMEShikimori-filter-summary{display:none;flex-basis:100%;width:100%;margin-top:.65em;font-size:1.05em;line-height:1.35;color:rgba(255,255,255,.8);white-space:normal}.LMEShikimori-empty{padding:3em 1.5em}.LMEShikimori-empty__title{font-size:1.4em;margin-bottom:1.2em}.LMEShikimori-empty__reset{display:inline-block}.LMEShikimori.card__type{background:#ff4242;color:#fff}.LMEShikimori .card__season{position:absolute;left:-.8em;top:3.4em;padding:.4em;background:#05f;color:#fff;font-size:.8em;-webkit-border-radius:.3em;border-radius:.3em;max-width:85%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;z-index:2}.LMEShikimori .card__status{position:absolute;left:-.8em;bottom:1em;padding:.4em;color:#000;font-size:.8em;-webkit-border-radius:.3em;border-radius:.3em;max-width:85%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;z-index:2}.LMEShikimori .card__status--ongoing{background:#57f570;color:#17491c}.LMEShikimori .card__status--released{background:#ffe216;color:#000}.LMEShikimori .card__status--anons{background:#9b6dff;color:#fff}.LMEShikimori .card__status--unknown{background:#777;color:#fff}.LMEShikimori.card__season.no-season{display:none}body.shikimori-opening .activity--load .activity__loader::after{position:absolute;left:0;right:0;top:calc(50% + 2.5em);text-align:center;color:#fff;font-size:1.15em;font-weight:400;line-height:1.3}body.shikimori-stage-search .activity--load .activity__loader::after{content:'Ищем карточку в TMDB…'}body.shikimori-stage-check .activity--load .activity__loader::after{content:'Проверяем найденную карточку…'}body.shikimori-stage-retry .activity--load .activity__loader::after{content:'Повторяем поиск…'}body.shikimori-stage-open .activity--load .activity__loader::after{content:'Открываем карточку…'}@media screen and (min-width:768px){.LMEShikimori-catalog--tv .LMEShikimori.card{width:16.666666%}}\n        </style>");
     Lampa.Template.add("LMEShikimori-Card", "<div class=\"LMEShikimori card selector layer--visible layer--render\">\n                <div class=\"LMEShikimori card__view\">\n                    <img src=\"{img}\" class=\"LMEShikimori card__img\" />\n                    <div class=\"LMEShikimori card__type\">{type}</div>\n                    <div class=\"LMEShikimori card__vote\">{rate}</div>\n                    <div class=\"LMEShikimori card__season\">{season}</div>\n                    <div class=\"LMEShikimori card__status card__status--{status_class}\">{status}</div>\n                </div>\n                <div class=\"LMEShikimori card__title\">{title}</div>\n                <div class=\"LMEShikimori card__age\">&nbsp;</div>\n            </div>");
