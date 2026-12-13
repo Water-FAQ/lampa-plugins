@@ -73,6 +73,18 @@ const assert = require('node:assert/strict');
     assert.equal(fallback[0].id, 'fallback');
     await page.unroute(directGraphql);
     await page.evaluate(() => settings[0].onChange());
+    const backupResult = await page.evaluate(() => new Promise((resolve, reject) => {
+      testApi.main({page: 1}, (items, date) => {
+        const card = new testApi.Card(items[0], 'ru'); $('#cards').append(card.render());
+        const image = $('#cards img').last()[0];
+        const done = () => resolve({count: items.length, date, width: image.naturalWidth});
+        if (image.complete) done();
+        else {image.onload = done; image.onerror = reject;}
+      }, reject);
+    }));
+    assert.equal(backupResult.count, 36);
+    assert.ok(backupResult.date && backupResult.width > 0);
+
     const failure = await page.evaluate(async () => {
       // Lampa Glass applies the inversion to the icon container.
       $('<style>body.glass--style .settings-folder.focus .settings-folder__icon{filter:invert(1)}</style>').appendTo('head');

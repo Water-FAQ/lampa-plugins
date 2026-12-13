@@ -26,7 +26,7 @@ function setup() {
     abort() {this.onabort();}
     respond(data) {this.status = 200; this.responseText = JSON.stringify(data); this.onload();}
   }
-  const ctx = {XMLHttpRequest, window: {plugin_shikimori_ready: true}, document, $, console,
+  const ctx = {XMLHttpRequest, setTimeout: () => 1, clearTimeout() {}, window: {plugin_shikimori_ready: true}, document, $, console,
     Lampa: {Storage: {get: (key, fallback) => key in values ? values[key] : fallback}, SettingsApi: {addComponent() {}, addParam: p => settings.push(p)}}};
   const instrumented = code.replace('  if (!window.plugin_shikimori_ready) startPlugin();', '  window.testApi = {main: main, request: shikimoriAjax, poster: shikimoriPoster, settings: shikimoriSettings};');
   vm.runInNewContext(instrumented, ctx);
@@ -70,7 +70,7 @@ test('settings default to Cloudflare and catalog callbacks preserve errors vs em
   api.settings();
   assert.equal(settings[0].param.default, 'worker');
   let success, error;
-  api.main({page: 1}, value => {success = value;}, value => {error = value;});
+  api.main({page: 1, kind: 'tv'}, value => {success = value;}, value => {error = value;});
   calls[0].respond({data: {animes: []}});
   assert.equal(success.length, 0);
   const pending = api.main({page: 2}, value => {success = value;}, (...args) => {error = args;});
@@ -91,4 +91,15 @@ test('a working direct fallback keeps subsequent requests and posters on the sam
   api.request({url: '/genres'});
   assert.equal(calls[2].url, 'https://shikimori.io/api/genres');
   assert.equal(api.poster('https://shikimori.io/example.jpeg'), 'https://shikimori.io/example.jpeg');
+});
+
+test('default catalog opens its dated snapshot when neither live route responds', () => {
+  const {api, calls} = setup();
+  let backup;
+  api.main({page: 1}, (items, date) => {backup = {items, date};}, assert.fail);
+  calls[0].ontimeout();
+  calls[1].error({status: 0}, 'timeout');
+  assert.equal(backup.items.length, 36);
+  assert.equal(backup.date, '14.12.2026');
+  assert.ok(backup.items.every(item => item.snapshotPoster.startsWith('data:image/jpeg;base64,')));
 });
