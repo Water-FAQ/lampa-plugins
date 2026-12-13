@@ -62,8 +62,8 @@ const assert = require('node:assert/strict');
       saved.wf_shikimori_connection = 'worker';
       return {version: Lampa.Manifest.plugins.version, count: catalog.length, posterWidth: $('#cards img')[0].naturalWidth, rating, studios, genres: genres.length, directBlocked, setting: settings[0].param.default};
     });
-    await page.route('https://waterfaq-shikimori.pages.dev/v1/catalog?*', r => r.abort());
-    await page.route('https://waterfaq-shikimori.pages.dev/health', r => r.fulfill({json: {service: 'waterfaq-shikimori'}, headers: {'Access-Control-Allow-Origin': '*'}}));
+    await page.route('https://waterfaq-shikimori.tw1.ru/v1/catalog?*', r => r.abort());
+    await page.route('https://waterfaq-shikimori.tw1.ru/health', r => r.fulfill({json: {service: 'waterfaq-shikimori'}, headers: {'Access-Control-Allow-Origin': '*'}}));
     const failure = await page.evaluate(async () => {
       // Lampa Glass applies the inversion to the icon container.
       $('<style>body.glass--style .settings-folder.focus .settings-folder__icon{filter:invert(1)}</style>').appendTo('head');
@@ -94,6 +94,6 @@ const assert = require('node:assert/strict');
     assert.equal(result.directBlocked, true);
     assert.equal(result.setting, 'worker');
     assert.ok(result.posterWidth > 0);
-    console.log(JSON.stringify({result, pageErrors: errors, workerRequests: requests.filter(u => u.includes('waterfaq-shikimori.pages.dev')).length}));
+    console.log(JSON.stringify({result, pageErrors: errors, workerRequests: requests.filter(u => u.includes('waterfaq-shikimori.tw1.ru')).length}));
   } finally { await browser.close(); }
 })().catch(error => {console.error(error); process.exitCode = 1;});

@@ -202,8 +202,8 @@
     }
   }
 
-  // Shikimori 1.1.4, 2026-12-14. Shared Worker contract for independent clients.
-  var SHIKIMORI_WORKER = 'https://waterfaq-shikimori.pages.dev';
+  // Shikimori 1.1.5, 2026-12-14. Shared Worker contract for independent clients.
+  var SHIKIMORI_WORKER = 'https://waterfaq-shikimori.tw1.ru';
   function shikimoriUsesWorker() {
     return Lampa.Storage.get('wf_shikimori_connection', 'worker') !== 'direct';
   }
@@ -801,7 +801,7 @@
       }, function (reason) {
         loadingPage = false;
         var viaWorker = shikimoriUsesWorker();
-        var source = viaWorker ? 'Shikimori Pages' : 'Shikimori напрямую';
+        var source = viaWorker ? 'Shikimori через Timeweb' : 'Shikimori напрямую';
         var detail = reason === 'timeout' ? 'тайм-аут запроса каталога (15 с)' :
           reason === 'network' ? 'нет соединения' :
           reason === 'invalid' ? 'неожиданный ответ каталога' : 'HTTP ' + reason;
@@ -812,11 +812,11 @@
             healthRequest = shikimoriWorkerGet('/health')
               .done(function (data) {
                 description.text(message + (data && data.service === 'waterfaq-shikimori' ?
-                  '. Worker доступен, сбой на запросе каталога.' : '. Проверка Worker вернула неожиданный ответ.'));
+                  '. Worker доступен, сбой на запросе каталога.' : '. Проверка связи вернула неожиданный ответ.'));
               }).fail(function (xhr, status) {
                 if (status === 'abort') return;
                 var health = xhr.status ? 'HTTP ' + xhr.status : status === 'timeout' ? 'тайм-аут (9 с)' : 'нет соединения';
-                description.text(message + '. Проверка доступа к Worker: ' + health + '.');
+                description.text(message + '. Проверка связи через Timeweb: ' + health + '.');
               });
           }
         } else if (Lampa.Noty) Lampa.Noty.show(message);
@@ -1681,7 +1681,7 @@
     window.plugin_shikimori_ready = true;
     var manifest = {
       type: "other",
-      version: "1.1.4",
+      version: "1.1.5",
       name: "Каталог Shikimori",
       description: "Каталог аниме Shikimori by WaterFAQ",
       component: "LMEShikimori"

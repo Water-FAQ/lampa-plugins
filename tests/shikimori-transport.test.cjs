@@ -36,20 +36,20 @@ test('catalog, rating, genres, search and related use shared Worker by default',
   const {api, calls} = setup();
   api.main({page: 2, kind: 'tv', status: 'ongoing', genre: '1', seasons: 'fall_2026', sort: 'ranked'}, () => {}, () => {});
   const catalog = new URL(calls[0].url);
-  assert.equal(catalog.origin + catalog.pathname, 'https://waterfaq-shikimori.pages.dev/v1/catalog');
+  assert.equal(catalog.origin + catalog.pathname, 'https://waterfaq-shikimori.tw1.ru/v1/catalog');
   assert.equal(calls[0].method, 'GET');
   assert.equal(catalog.searchParams.get('page'), '2');
   assert.equal(catalog.searchParams.get('season'), 'fall_2026');
   for (const path of ['/genres', '/animes/1', '/animes/1/related', '/animes?limit=10&search=Cowboy%20Bebop']) {
     api.request({url: path, method: 'GET', timeout: 5000});
-    assert.equal(calls.at(-1).url, 'https://waterfaq-shikimori.pages.dev/v1' + path);
+    assert.equal(calls.at(-1).url, 'https://waterfaq-shikimori.tw1.ru/v1' + path);
     assert.equal(calls.at(-1).timeout, 15000);
   }
 });
 test('posters follow connection choice and preserve query encoding', () => {
   const {api, values} = setup();
   const raw = 'https://shikimori.io/uploads/poster/animes/1/a.jpeg';
-  assert.equal(api.poster(raw), 'https://waterfaq-shikimori.pages.dev/v1/poster?url=' + encodeURIComponent(raw));
+  assert.equal(api.poster(raw), 'https://waterfaq-shikimori.tw1.ru/v1/poster?url=' + encodeURIComponent(raw));
   assert.equal(api.poster(''), '');
   values.wf_shikimori_connection = 'direct';
   assert.equal(api.poster(raw), raw);
