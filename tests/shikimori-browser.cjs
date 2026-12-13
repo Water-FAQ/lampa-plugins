@@ -23,7 +23,14 @@ const assert = require('node:assert/strict');
         Activity: {push: params => {window.reopened = params;}, active: () => ({activity: window.catalogActivity})},
         Reguest: function () {}, Scroll: function () {},
         Controller: {add: (name, ctrl) => {window.contentController = ctrl;}, toggle: () => contentController.toggle(), collectionSet() {}, collectionFocus() {}},
-        Empty: function () { this.start = function () { this.emit('start'); }; },
+        Empty: function (params) {
+          this.emit = () => {};
+          this.html = $('<div class="empty"><div class="empty__descr"></div><div class="empty__footer"><button class="selector">Обновить</button></div></div>');
+          this.html.find('.empty__descr').text(params.descr);
+          this.html.find('button').on('hover:enter', () => {window.refreshed = true;});
+          this.render = () => this.html;
+          this.start = function () { this.emit('start'); };
+        },
 
         Template: {add: (n, v) => templates[n] = v, get: (n, data, raw) => {
           let t = templates[n] || ''; for (const k in data) t = t.split('{' + k + '}').join(data[k]); return raw ? t : $(t);
@@ -56,25 +63,33 @@ const assert = require('node:assert/strict');
       return {version: Lampa.Manifest.plugins.version, count: catalog.length, posterWidth: $('#cards img')[0].naturalWidth, rating, studios, genres: genres.length, directBlocked, setting: settings[0].param.default};
     });
     await page.route('https://waterfaq-shikimori.waterfaq.workers.dev/v1/catalog?*', r => r.abort());
+    await page.route('https://waterfaq-shikimori.waterfaq.workers.dev/health', r => r.fulfill({json: {service: 'waterfaq-shikimori'}, headers: {'Access-Control-Allow-Origin': '*'}}));
     const failure = await page.evaluate(async () => {
-      const row = $('<div class="settings-folder">').css('color', 'white').html(settingsIcon).appendTo('body');
-      const path = row.find('svg path')[0];
-      const idle = getComputedStyle(path).fill;
+      // Lampa Glass applies the inversion to the icon container.
+      $('<style>body.glass--style .settings-folder.focus .settings-folder__icon{filter:invert(1)}</style>').appendTo('head');
+      $('body').addClass('glass--style');
+      const row = $('<div class="settings-folder"><div class="settings-folder__icon"></div></div>').css('color', 'black').appendTo('body');
+      const icon = row.find('.settings-folder__icon').html(settingsIcon)[0];
+      const fill = getComputedStyle(icon.querySelector('path')).fill;
+      const idle = getComputedStyle(icon).filter;
       row.addClass('focus');
-      const focused = getComputedStyle(path).fill;
+      const focused = getComputedStyle(icon).filter;
       const catalog = new Catalog({page: 1, kind: 'tv', sort: 'ranked'});
       document.body.appendChild(catalog.render(true)[0]);
       await new Promise(resolve => {
         catalog.activity = window.catalogActivity = {loader() {}, toggle() {catalog.start(); resolve();}};
         catalog.create();
       });
-      catalog.render(true).find('.selector').trigger('hover:enter');
-      return {idle, focused, message: catalog.render(true).find('.LMEShikimori-empty__title').text(), retry: reopened.kind};
+      const button = catalog.render(true).find('.empty__footer .selector');
+      button.trigger('hover:enter');
+      return {idle, focused, fill, button: button.text(), refreshed: window.refreshed};
     });
-    assert.equal(failure.idle, 'rgb(255, 255, 255)');
-    assert.equal(failure.focused, 'rgb(16, 16, 16)');
-    assert.equal(failure.message, 'Нет соединения с Shikimori');
-    assert.equal(failure.retry, 'tv');
+    await page.waitForFunction(() => $('.empty__descr').text().includes('Worker доступен'));
+    assert.equal(failure.fill, 'rgb(255, 255, 255)');
+    assert.equal(failure.idle, 'none');
+    assert.equal(failure.focused, 'invert(1)');
+    assert.equal(failure.button, 'Обновить');
+    assert.equal(failure.refreshed, true);
     assert.deepEqual(errors, []);
     assert.equal(result.directBlocked, true);
     assert.equal(result.setting, 'worker');
