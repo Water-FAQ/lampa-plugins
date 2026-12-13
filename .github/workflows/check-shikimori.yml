@@ -9,6 +9,9 @@ permissions:
   contents: read
 jobs:
   check:
+    strategy:
+      matrix:
+        browser: [chromium, webkit]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -19,5 +22,7 @@ jobs:
       - run: node --check shikimori.js
       - run: node --test tests/*.test.cjs
       - run: npm install --no-save --package-lock=false playwright@1.64.1 jquery@3.7.1
-      - run: npx playwright install --with-deps chromium
+      - run: npx playwright install --with-deps ${{ matrix.browser }}
       - run: node tests/shikimori-browser.cjs
+        env:
+          SHIKI_BROWSER: ${{ matrix.browser }}

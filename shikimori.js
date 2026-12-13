@@ -202,17 +202,41 @@
     }
   }
 
-  // Shikimori 1.1.2, 2026-12-14. Shared Worker contract for independent clients.
-  var SHIKIMORI_WORKER = 'https://waterfaq-shikimori.waterfaq.workers.dev';
+  // Shikimori 1.1.3, 2026-12-14. Shared Worker contract for independent clients.
+  var SHIKIMORI_WORKER = 'https://shikimori.waterfaq.workers.dev';
+  var shikimoriDirectFallback = false;
   function shikimoriUsesWorker() {
-    return Lampa.Storage.get('wf_shikimori_connection', 'worker') !== 'direct';
+    return !shikimoriDirectFallback && Lampa.Storage.get('wf_shikimori_connection', 'worker') !== 'direct';
   }
-  function shikimoriUrl(path) {
-    return (shikimoriUsesWorker() ? SHIKIMORI_WORKER + '/v1' : 'https://shikimori.io/api') + path;
+  function shikimoriWorkerGet(path) {
+    var xhr = new XMLHttpRequest();
+    var result = $.Deferred();
+    var request = result.promise({abort: function () { xhr.abort(); }});
+    xhr.onload = function () {
+      if (xhr.status < 200 || xhr.status >= 300) {
+        result.reject(xhr, 'error');
+        return;
+      }
+      var data;
+      try { data = JSON.parse(xhr.responseText); }
+      catch (error) { result.reject(xhr, 'parsererror'); return; }
+      result.resolve(data);
+    };
+    xhr.onerror = function () { result.reject(xhr, 'error'); };
+    xhr.ontimeout = function () { result.reject(xhr, 'timeout'); };
+    xhr.onabort = function () { result.reject(xhr, 'abort'); };
+    try {
+      xhr.open('GET', SHIKIMORI_WORKER + path, true);
+      xhr.timeout = path === '/health' ? 9000 : 15000;
+      xhr.send();
+    } catch (error) {
+      result.reject(xhr, 'error');
+    }
+    return request;
   }
   function shikimoriAjax(options) {
-    options.url = shikimoriUrl(options.url);
-    if (shikimoriUsesWorker()) options.timeout = 15000;
+    if (shikimoriUsesWorker()) return shikimoriWorkerGet('/v1' + options.url);
+    options.url = 'https://shikimori.io/api' + options.url;
     if (!options.timeout) options.timeout = 15000;
     return $.ajax(options);
   }
@@ -227,6 +251,7 @@
     Lampa.SettingsApi.addComponent({component: 'wf_shikimori', name: 'Shikimori', icon: SHIKIMORI_ICON.replace('fill=\"currentColor\"', 'fill=\"#fff\"')});
     Lampa.SettingsApi.addParam({component: 'wf_shikimori',
       param: {name: 'wf_shikimori_connection', type: 'select', values: {worker: 'Через Cloudflare', direct: 'Напрямую'}, default: 'worker'},
+      onChange: function () { shikimoriDirectFallback = false; },
       field: {name: 'Подключение к Shikimori', description: 'Каталог, оценки, студии и постеры. После смены откройте каталог или карточку заново.'}
     });
   }
@@ -319,7 +344,7 @@
     // Lampa calls create after the document is ready.
     function loadCatalog() {
       // Начинаем формировать запрос с базовыми параметрами
-      var query = "\n            query Animes {\n                animes(limit: 36, order: ".concat(params.sort || 'popularity', ", page: ").concat(params.page, "\n        ");
+      var query = "\n            query Animes {\n                animes(limit: 12, order: ".concat(params.sort || 'popularity', ", page: ").concat(params.page, "\n        ");
 
       // Добавляем фильтры, если они присутствуют в params
       if (params.kind) {
@@ -343,26 +368,54 @@
       if (params.status) catalogParams.status = params.status;
       if (params.genre) catalogParams.genre = params.genre;
       if (params.seasons) catalogParams.season = params.seasons;
-      request = $.ajax({
-        url: viaWorker ? SHIKIMORI_WORKER + '/v1/catalog' : 'https://shikimori.io/api/graphql',
-        method: viaWorker ? 'GET' : 'POST',
-        timeout: 15000,
-        contentType: viaWorker ? undefined : 'application/json',
-        data: viaWorker ? catalogParams : JSON.stringify({query: query}),
-        success: function success(response) {
-          if (response && response.data && Array.isArray(response.data.animes)) {
-            oncomplite(response.data.animes);
-          } else {
-            onerror('invalid');
+      function catalog(response) {
+        return response && response.data && response.data.animes;
+      }
+      function reason(xhr, status) {
+        if (status === 'timeout') return 'timeout';
+        if (status === 'parsererror') return 'invalid';
+        return xhr.status || 'network';
+      }
+      function direct(previousError) {
+        request = $.ajax({
+          url: 'https://shikimori.io/api/graphql',
+          method: 'POST',
+          timeout: previousError ? 10000 : 15000,
+          contentType: 'application/json',
+          dataType: 'json',
+          data: JSON.stringify({query: query}),
+          success: function (response) {
+            var items = catalog(response);
+            if (!Array.isArray(items)) { onerror(previousError || 'invalid', previousError ? 'invalid' : null); return; }
+            if (previousError) shikimoriDirectFallback = true;
+            oncomplite(items);
+          },
+          error: function (xhr, status) {
+            if (status !== 'abort') onerror(previousError || reason(xhr, status), previousError ? reason(xhr, status) : null);
           }
-        },
-        error: function error(xhr, status) {
-          if (status !== 'abort') onerror(status === 'timeout' ? 'timeout' : xhr.status || 'network');
-        }
-      });
+        });
+      }
+      if (!viaWorker) {
+        direct();
+        return;
+      }
+      var queryString = Object.keys(catalogParams).map(function (key) {
+        return encodeURIComponent(key) + '=' + encodeURIComponent(catalogParams[key]);
+      }).join('&');
+      request = shikimoriWorkerGet('/v1/catalog?' + queryString)
+        .done(function (response) {
+          var items = catalog(response);
+          if (Array.isArray(items)) oncomplite(items);
+          else direct('invalid');
+        }).fail(function (xhr, status) {
+          if (status === 'abort') return;
+          var failure = reason(xhr, status);
+          if (failure === 'timeout' || failure === 'network' || failure === 'invalid' || xhr.status >= 500) direct(failure);
+          else onerror(failure);
+        });
     }
     loadCatalog();
-    return request;
+    return {abort: function () { if (request) request.abort(); }};
   }
   function search(animeData, onfinish, onstage) {
     var finished = false;
@@ -750,7 +803,7 @@
         }
         object.page = page;
         component.build(result);
-      }, function (reason) {
+      }, function (reason, directError) {
         loadingPage = false;
         var viaWorker = shikimoriUsesWorker();
         var source = viaWorker ? 'Cloudflare Worker' : 'Shikimori напрямую';
@@ -758,16 +811,22 @@
           reason === 'network' ? 'нет соединения' :
           reason === 'invalid' ? 'неожиданный ответ каталога' : 'HTTP ' + reason;
         var message = source + ' · ' + detail;
+        if (directError) {
+          var directDetail = directError === 'timeout' ? 'тайм-аут (10 с)' :
+            directError === 'network' ? 'нет соединения' :
+            directError === 'invalid' ? 'неожиданный ответ каталога' : 'HTTP ' + directError;
+          message += '. Прямой запрос: ' + directDetail + '.';
+        }
         if (page === 1) {
           var description = component.empty(message);
           if (viaWorker && (reason === 'timeout' || reason === 'network')) {
-            healthRequest = $.ajax({url: SHIKIMORI_WORKER + '/health', dataType: 'json', timeout: 7000})
+            healthRequest = shikimoriWorkerGet('/health')
               .done(function (data) {
                 description.text(message + (data && data.service === 'waterfaq-shikimori' ?
                   '. Worker доступен, сбой на запросе каталога.' : '. Проверка Worker вернула неожиданный ответ.'));
               }).fail(function (xhr, status) {
                 if (status === 'abort') return;
-                var health = xhr.status ? 'HTTP ' + xhr.status : status === 'timeout' ? 'тайм-аут (7 с)' : 'нет соединения';
+                var health = xhr.status ? 'HTTP ' + xhr.status : status === 'timeout' ? 'тайм-аут (9 с)' : 'нет соединения';
                 description.text(message + '. Проверка доступа к Worker: ' + health + '.');
               });
           }
@@ -1633,7 +1692,7 @@
     window.plugin_shikimori_ready = true;
     var manifest = {
       type: "other",
-      version: "1.1.2",
+      version: "1.1.3",
       name: "Каталог Shikimori",
       description: "Каталог аниме Shikimori by WaterFAQ",
       component: "LMEShikimori"
